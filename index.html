@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reserva de Espaços</title>
+
+<style>
+body {
+    font-family: 'Segoe UI', sans-serif;
+    background: linear-gradient(135deg, #74ebd5, #9face6);
+    transition: 0.3s;
+    margin:0;
+}
+
+body.dark {
+    background: #1e1e2f;
+    color: white;
+}
+
+.container {
+    max-width: 900px;
+    margin: 40px auto;
+    padding: 20px;
+    background: white;
+    border-radius: 12px;
+}
+
+body.dark .container {
+    background: #2c2c3a;
+}
+
+.form-card {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 15px;
+}
+
+.campo {
+    display: flex;
+    flex-direction: column;
+}
+
+.campo label {
+    font-size: 13px;
+    margin-bottom: 4px;
+    color: #555;
+}
+
+body.dark .campo label {
+    color: #ccc;
+}
+
+input, select, button {
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid #ccc;
+}
+
+input:focus, select:focus {
+    outline: none;
+    border: 2px solid #4CAF50;
+}
+
+button {
+    grid-column: span 2;
+    background: #4CAF50;
+    color: white;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+button:active {
+    transform: scale(0.97);
+}
+
+.card {
+    background: white;
+    padding: 15px;
+    border-radius: 12px;
+    margin-top: 10px;
+    transition: 0.3s;
+    opacity: 0;
+    transform: translateY(10px);
+}
+
+.card.show {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+body.dark .card {
+    background: #3a3a4a;
+}
+
+.card.quadra { border-left: 6px solid #2ecc71; }
+.card.biblioteca { border-left: 6px solid #3498db; }
+.card.lab { border-left: 6px solid #9b59b6; }
+.card.patio { border-left: 6px solid #e67e22; }
+
+.toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: #4CAF50;
+    color: white;
+    padding: 12px;
+    border-radius: 10px;
+}
+
+@media(max-width:600px){
+    .form-card { grid-template-columns:1fr; }
+    button { grid-column: span 1; }
+}
+</style>
+
+<!-- Firebase SDK -->
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-app.js";
+import { getFirestore, collection, addDoc, getDocs, query, where, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
+
+// Config do Firebase
+const firebaseConfig = {
+    apiKey: "AIzaSyCf6aVGJSe12UqnnJjfYsteuZXueb5ulew",
+    authDomain: "reserva-escola-8991b.firebaseapp.com",
+    projectId: "reserva-escola-8991b",
+    storageBucket: "reserva-escola-8991b.firebasestorage.app",
+    messagingSenderId: "606160421366",
+    appId: "1:606160421366:web:660bcea81e367d1a3107d7"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+// Função toast
+function toast(msg){
+    const t=document.createElement('div');
+    t.className='toast';
+    t.innerText=msg;
+    document.body.appendChild(t);
+    setTimeout(()=>t.remove(),2000);
+}
+
+// Dark mode
+function toggleDark(){ document.body.classList.toggle('dark'); }
+
+// Converter hora para minutos
+function horaParaMinutos(h){ const [hh, mm] = h.split(':').map(Number); return hh*60+mm; }
+
+// Calcular duração
+function duracao(i,f){
+    let total=horaParaMinutos(f)-horaParaMinutos(i);
+    if(total<0) return '0h';
+    let h=Math.floor(total/60);
+    let m=total%60;
+    return `${h}h${m>0 ? m : ''}`;
+}
+
+// Verifica se horário atual está dentro do período
+function agoraDentro(i,f){
+    const now=new Date();
+    const atual=now.getHours()*60+now.getMinutes();
+    const ini=horaParaMinutos(i);
+    const fim=horaParaMinutos(f);
+    return atual>=ini && atual<=fim;
+}
+
+// Carregar reservas
+async function carregar(){
+    const snapshot = await getDocs(collection(db,"reservas"));
+    const dados = snapshot.docs.map(d=>({id:d.id,...d.data()}));
+
+    const busca = document.getElementById('busca').value.toLowerCase();
+    const filtro = document.getElementById('filtro').value;
+
+    const hojeDiv = document.getElementById('hoje');
+    const futuroDiv = document.getElementById('futuro');
+    hojeDiv.innerHTML=''; futuroDiv.innerHTML='';
+
+    let ranking={}; let count=0; let statusTxt='';
+
+    const hojeDate = new Date();
+    const hojeStr = hojeDate.getFullYear() + '-' +
+        String(hojeDate.getMonth()+1).padStart(2,'0') + '-' +
+        String(hojeDate.getDate()).padStart(2,'0');
+
+    dados.forEach((r,i)=>{
+        if(busca && !r.nome.toLowerCase().includes(busca)) return;
+        if(filtro && !r.area.includes(filtro)) return;
+
+        count++;
+        ranking[r.area]=(ranking[r.area]||0)+1;
+
+        const div=document.createElement('div');
+        let cor='';
+        if(r.area.includes('Quadra')) cor='quadra';
+        else if(r.area.includes('Biblioteca')) cor='biblioteca';
+        else if(r.area.includes('Laboratório')) cor='lab';
+        else if(r.area.includes('Pátio')) cor='patio';
+        div.className='card '+cor;
+
+        div.innerHTML=`
+        <b>${r.nome}</b><br>
+        ${r.area}<br>
+        📅 ${r.data}<br>
+        ⏰ ${r.hora_inicio} → ${r.hora_fim} (${duracao(r.hora_inicio,r.hora_fim)})<br>
+        <button onclick="excluir('${r.id}')">Excluir</button>
+        `;
+
+        if(r.data===hojeStr){
+            hojeDiv.appendChild(div);
+            if(agoraDentro(r.hora_inicio,r.hora_fim)){
+                statusTxt=`🔴 ${r.area} está OCUPADO agora`;
+            }
+        } else {
+            futuroDiv.appendChild(div);
+        }
+
+        setTimeout(()=>div.classList.add('show'),i*50);
+    });
+
+    document.getElementById('contador').innerText='Total: '+count;
+
+    let rankTxt='🏆 Ranking: ';
+    Object.entries(ranking)
+        .sort((a,b)=>b[1]-a[1])
+        .forEach(([k,v])=> rankTxt+=`${k}(${v}) `);
+
+    document.getElementById('ranking').innerText=rankTxt;
+    document.getElementById('status').innerText=statusTxt;
+}
+
+// Reservar com verificação de conflito
+async function reservarFirebase(nome, area, data, hi, hf){
+    const hiMin = horaParaMinutos(hi);
+    const hfMin = horaParaMinutos(hf);
+
+    // Buscar reservas do mesmo local/data
+    const q = query(collection(db,"reservas"), where("area","==",area), where("data","==",data));
+    const snapshot = await getDocs(q);
+
+    for(let docu of snapshot.docs){
+        const r = docu.data();
+        const inicioExist = horaParaMinutos(r.hora_inicio);
+        const fimExist = horaParaMinutos(r.hora_fim);
+        if(hiMin < fimExist && inicioExist < hfMin){
+            throw new Error("Horário já ocupado nesse local!");
+        }
+    }
+
+    // Adicionar reserva
+    await addDoc(collection(db,"reservas"),{nome, area, data, hora_inicio:hi, hora_fim:hf});
+}
+
+// Botão reservar
+async function reservar(){
+    const nome = nomeEl.value;
+    const area = areaEl.value;
+    const data = dataEl.value;
+    const hi = hora_inicio.value;
+    const hf = hora_fim.value;
+
+    if(!nome||!area||!data||!hi||!hf){
+        toast("Preencha tudo!");
+        return;
+    }
+    if(hi>=hf){ toast("Horário inválido!"); return; }
+
+    try{
+        await reservarFirebase(nome, area, data, hi, hf);
+        toast("Reserva feita!");
+        carregar();
+    }catch(err){ toast(err.message); }
+}
+
+// Excluir reserva
+async function excluir(id){
+    if(confirm("Excluir?")){
+        await deleteDoc(doc(db,"reservas",id));
+        toast("Excluído!");
+        carregar();
+    }
+}
+
+// Elementos
+const nomeEl=document.getElementById('nome');
+const areaEl=document.getElementById('area');
+const dataEl=document.getElementById('data');
+const hora_inicio=document.getElementById('hora_inicio');
+const hora_fim=document.getElementById('hora_fim');
+
+window.onload=carregar;
+</script>
+</head>
+<body>
+<div class="container">
+<h1>Reserva de Espaços</h1>
+<button onclick="toggleDark()">🌙 Modo escuro</button>
+
+<div class="form-card">
+<div class="campo">
+<label>👤 Nome</label>
+<input type="text" id="nome" placeholder="Seu nome">
+</div>
+
+<div class="campo">
+<label>📍 Área</label>
+<select id="area">
+<option value="">Selecione</option>
+<option>Laboratório Maker</option>
+<option>Laboratório de Ciências</option>
+<option>Biblioteca</option>
+<option>Sala Multi</option>
+<option>Quadra</option>
+<option>Pátio Aberto</option>
+<option>Pátio Fechado</option>
+</select>
+</div>
+
+<div class="campo">
+<label>📅 Data</label>
+<input type="date" id="data">
+</div>
+
+<div class="campo">
+<label>🟢 Hora de entrada</label>
+<input type="time" id="hora_inicio">
+</div>
+
+<div class="campo">
+<label>🔴 Hora de saída</label>
+<input type="time" id="hora_fim">
+</div>
+
+<button onclick="reservar()">Reservar</button>
+</div>
+
+<br>
+<input type="text" id="busca" placeholder="🔍 Buscar por nome" oninput="carregar()">
+
+<select id="filtro" onchange="carregar()">
+<option value="">Todas</option>
+<option>Quadra</option>
+<option>Biblioteca</option>
+<option>Laboratório</option>
+<option>Pátio</option>
+</select>
+
+<h3 id="contador"></h3>
+<h3 id="ranking"></h3>
+<h3 id="status"></h3>
+
+<h2>📅 Hoje</h2>
+<div id="hoje"></div>
+<h2>📆 Próximas</h2>
+<div id="futuro"></div>
+</div>
+</body>
+</html>
